@@ -1,4 +1,5 @@
 import {db, type Database} from '../database';
+import {isActivePlan} from './lessonRepository';
 import type {LessonPlan, LessonSession, LessonItemExecution} from '../models';
 
 export function makeSession(plan:LessonPlan, now=Date.now()):LessonSession {
@@ -8,9 +9,11 @@ export function makeSession(plan:LessonPlan, now=Date.now()):LessonSession {
 export async function listSessions(database:Database=db){return (await database.sessions.toArray()).sort((a,b)=>b.startedAt-a.startedAt);}
 export async function openSession(planId:string,database:Database=db){
  return database.transaction('rw',database.plans,database.sessions,async()=>{
+ const plan=await database.plans.get(planId);
+ if(plan&&!isActivePlan(plan))throw new Error('Aktiviere den Unterrichtsplan zuerst in der Bibliothek.');
  const existing=(await database.sessions.where('planId').equals(planId).toArray()).find(s=>s.status!=='ended');
  if(existing)return existing.id;
- const plan=await database.plans.get(planId);if(!plan)throw new Error('Unterrichtsplan nicht gefunden.');
+ if(!plan)throw new Error('Unterrichtsplan nicht gefunden.');
  const session=makeSession(plan);await database.sessions.add(session);return session.id;
  });
 }

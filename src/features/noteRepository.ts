@@ -1,5 +1,5 @@
 import {db,type Database} from '../database';
-import type {LessonNote} from '../models';
+import {generalNoteSchema,type GeneralNote,type LessonNote} from '../models';
 
 export type NoteOwner={ownerType:'plan'|'session';ownerId:string;itemId?:string};
 
@@ -31,4 +31,31 @@ export async function deleteNote(noteId:string,owner:NoteOwner,database:Database
   if(owner.ownerType==='session'&&(await database.sessions.get(owner.ownerId))?.status==='ended')throw new Error('Diese Durchführung ist schreibgeschützt.');
   await database.notes.delete(noteId);
  });
+}
+
+export async function saveGeneralNote(
+ draft:Pick<GeneralNote,'text'|'group'|'subject'>,
+ id?:string,
+ database:Database=db,
+ now=new Date().toISOString()
+):Promise<GeneralNote>{
+ if(!draft.text.trim())throw new Error('Eine leere Notiz kann nicht gespeichert werden.');
+ return database.transaction('rw',database.generalNotes,async()=>{
+  const existing=id?await database.generalNotes.get(id):undefined;
+  if(id&&!existing)throw new Error('Die Notiz wurde nicht gefunden.');
+  const note=generalNoteSchema.parse({
+   id:existing?.id??crypto.randomUUID(),
+   text:draft.text,
+   group:draft.group?.trim()||undefined,
+   subject:draft.subject?.trim()||undefined,
+   createdAt:existing?.createdAt??now,
+   updatedAt:now,
+  });
+  await database.generalNotes.put(note);
+  return note;
+ });
+}
+
+export async function deleteGeneralNote(id:string,database:Database=db){
+ await database.generalNotes.delete(id);
 }

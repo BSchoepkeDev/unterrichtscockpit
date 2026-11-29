@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 – Aktive Planungen und Notizen
+
+- Unterrichtspläne lassen sich in der Bibliothek aktivieren oder deaktivieren. Die Planauswahl im Cockpit zeigt aktive Pläne und öffnet deren vorhandene Durchführungen erneut.
+- Der Menüpunkt „Notizen“ speichert eigenständige Notizen mit Datum, Uhrzeit sowie optional Klasse und Fach.
+- Sicherungen enthalten beide Neuerungen. Sicherungen im bisherigen Format lassen sich weiterhin importieren.
+
 ## 1.0.1 – iPad-Dateiauswahl für Sicherungen
 - Die Dateiauswahl für die Wiederherstellung filtert Dateitypen nicht mehr vorab. Dadurch bleiben `.ucbackup`-Sicherungen im iPad-Dateidialog auswählbar, auch wenn iPadOS den eigenen Dateityp nicht als JSON einordnet.
 - Die ausgewählte Datei wird weiterhin vor jeder Vorschau anhand von Formatkennung, Version, Prüfsumme und Datenstruktur geprüft.

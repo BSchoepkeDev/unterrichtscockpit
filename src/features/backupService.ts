@@ -1,16 +1,16 @@
 import type { Database } from '../database';
 import { db } from '../database';
-import { defaults, itemSchema, planSchema, type Attachment, type AudioRecording, type LessonNote, type LessonPlan, type LessonSession, type Settings } from '../models';
+import { defaults, generalNoteSchema, itemSchema, planSchema, type Attachment, type AudioRecording, type GeneralNote, type LessonNote, type LessonPlan, type LessonSession, type Settings } from '../models';
 
 export const BACKUP_FORMAT = 'unterrichtscockpit-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const MAX_BACKUP_BYTES = 100 * 1024 * 1024;
-type BackupData = { plans: LessonPlan[]; sessions: LessonSession[]; notes: LessonNote[]; attachments: Array<Omit<Attachment, 'data'> & { data: string }>; audio: AudioRecording[]; settings: Settings[] };
+type BackupData = { plans: LessonPlan[]; sessions: LessonSession[]; notes: LessonNote[]; generalNotes: GeneralNote[]; attachments: Array<Omit<Attachment, 'data'> & { data: string }>; audio: AudioRecording[]; settings: Settings[] };
 export type BackupFile = { format: typeof BACKUP_FORMAT; version: number; createdAt: string; appVersion: string; counts: Record<keyof BackupData, number>; checksum: string; data: BackupData };
 export type RestoreMode = 'merge' | 'replace';
 export type ConflictPolicy = 'keep-existing' | 'use-backup';
 export type RestorePreview = { mode: RestoreMode; additions: number; duplicates: number; conflicts: number; removals: number; activeSessions: number };
-const stores = ['plans', 'sessions', 'notes', 'attachments', 'audio', 'settings'] as const;
+const stores = ['plans', 'sessions', 'notes', 'generalNotes', 'attachments', 'audio', 'settings'] as const;
 function isRunningSession(session: LessonSession) { return session.timerStartedAt !== undefined && (session.status === 'active' || session.status === 'paused'); }
 export async function countRunningSessions(database: Database = db) { return (await database.sessions.toArray()).filter(isRunningSession).length; }
 const recordId = (value: unknown): string => { const id = value && typeof value === 'object' ? (value as { id?: unknown }).id : undefined; if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new Error('Ein Datensatz hat keine gültige UUID.'); return id; };
@@ -30,6 +30,7 @@ async function digest(value: string) { const hash = await crypto.subtle.digest('
 function validate(data: BackupData) {
   if (!data || typeof data !== 'object' || stores.some(k => !Array.isArray(data[k]))) throw new Error('Das Backup enthält nicht alle erwarteten Datentabellen.');
   for (const key of stores) { const ids = new Set<string>(); for (const row of data[key]) { const id = key === 'settings' && (row as Settings).id === 'settings' ? 'settings' : recordId(row); if (ids.has(id)) throw new Error(`Doppelte ID in ${key}: ${id}`); ids.add(id); } }
+  data.generalNotes = data.generalNotes.map(note => generalNoteSchema.parse(note));
   data.plans = data.plans.map(p => planSchema.parse(p));
   const attachments = new Map(data.attachments.map(a => [recordId(a), a])); const sessions = new Map(data.sessions.map(s => [recordId(s), s]));
   for (const plan of data.plans) for (const id of plan.attachmentIds) if (!attachments.has(id)) throw new Error(`Unterrichtsplan „${plan.title}“ verweist auf eine fehlende Originaldatei.`);
@@ -40,9 +41,9 @@ function validate(data: BackupData) {
   for (const setting of data.settings) if (setting.id !== 'settings' || !['system', 'light', 'dark'].includes(setting.theme) || !Array.isArray(setting.phases) || setting.phases.some(phase => typeof phase !== 'string') || typeof setting.wakeLock !== 'boolean' || typeof setting.sound !== 'boolean' || typeof setting.autoAdvance !== 'boolean' || !Number.isInteger(setting.yellowSeconds) || !Number.isInteger(setting.redSeconds) || setting.yellowSeconds < 0 || setting.yellowSeconds >= setting.redSeconds || setting.redSeconds > 3600 || (setting.lastBackup !== undefined && !Number.isFinite(Date.parse(setting.lastBackup)))) throw new Error('Die Einstellungen im Backup sind ungültig.');
 }
 export async function createBackup(database: Database = db) {
-  const [plans, sessions, notes, attachments, audio, settings] = await database.transaction('r', [database.plans, database.sessions, database.notes, database.attachments, database.audio, database.settings], () => Promise.all([database.plans.toArray(), database.sessions.toArray(), database.notes.toArray(), database.attachments.toArray(), database.audio.toArray(), database.settings.toArray()]));
+  const [plans, sessions, notes, generalNotes, attachments, audio, settings] = await database.transaction('r', [database.plans, database.sessions, database.notes, database.generalNotes, database.attachments, database.audio, database.settings], () => Promise.all([database.plans.toArray(), database.sessions.toArray(), database.notes.toArray(), database.generalNotes.toArray(), database.attachments.toArray(), database.audio.toArray(), database.settings.toArray()]));
   const createdAt = new Date().toISOString(); const settingsSnapshot = settings.length ? settings.map(row => ({ ...row, lastBackup: createdAt })) : [{ ...defaults, lastBackup: createdAt }];
-  const data: BackupData = { plans, sessions, notes, attachments: attachments.map(a => ({ ...a, data: toBase64(a.data) })), audio, settings: settingsSnapshot };
+  const data: BackupData = { plans, sessions, notes, generalNotes, attachments: attachments.map(a => ({ ...a, data: toBase64(a.data) })), audio, settings: settingsSnapshot };
   const payload = canonical(data); const backup: BackupFile = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt, appVersion: __APP_VERSION__, counts: Object.fromEntries(stores.map(k => [k, data[k].length])) as BackupFile['counts'], checksum: await digest(payload), data };
   const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' }); if (blob.size > MAX_BACKUP_BYTES) throw new Error('Die Sicherung überschreitet die zulässige Größe von 100 MB.');
   return { backup, blob };
@@ -51,9 +52,13 @@ export async function parseBackup(file: File): Promise<BackupFile> {
   if (file.size > MAX_BACKUP_BYTES) throw new Error('Die Datei überschreitet die zulässige Größe von 100 MB.');
   let backup: BackupFile; try { backup = JSON.parse(await file.text()) as BackupFile; } catch { throw new Error('Die Sicherungsdatei ist keine gültige JSON-Datei.'); }
   if (backup.format !== BACKUP_FORMAT) throw new Error('Diese Datei ist keine Unterrichtscockpit-Sicherung.');
-  if (backup.version !== BACKUP_VERSION) throw new Error(`Das Sicherungsformat Version ${backup.version} wird nicht unterstützt.`);
+  if (backup.version !== 1 && backup.version !== BACKUP_VERSION) throw new Error(`Das Sicherungsformat Version ${backup.version} wird nicht unterstützt.`);
   if (!backup.data || !Number.isFinite(Date.parse(backup.createdAt)) || typeof backup.appVersion !== 'string' || typeof backup.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(backup.checksum)) throw new Error('Manifest oder Prüfsumme fehlen.');
   if (await digest(canonical(backup.data)) !== backup.checksum) throw new Error('Die Prüfsumme stimmt nicht. Die Sicherungsdatei wurde verändert oder beschädigt.');
+  if (backup.version === 1) {
+    backup.data.generalNotes = [];
+    backup.counts = { ...backup.counts, generalNotes: 0 };
+  }
   validate(backup.data);
   for (const key of stores) if (backup.counts?.[key] !== backup.data[key].length) throw new Error('Die Angaben im Sicherungsmanifest stimmen nicht mit den enthaltenen Daten überein.');
   return backup;
@@ -70,7 +75,7 @@ export async function restoreBackup(backup: BackupFile, mode: RestoreMode, polic
   validate(backup.data); const preview = await previewRestore(backup, mode, database);
   if (preview.activeSessions) throw new Error('Wiederherstellung ist während einer laufenden oder pausierten Durchführung gesperrt.');
   if (mode === 'merge' && preview.conflicts && !policy) throw new Error('Für ID-Konflikte muss eine Behandlung gewählt werden.');
-  await database.transaction('rw', [database.plans, database.sessions, database.notes, database.attachments, database.audio, database.settings, database.locks], async () => {
+  await database.transaction('rw', [database.plans, database.sessions, database.notes, database.generalNotes, database.attachments, database.audio, database.settings, database.locks], async () => {
     if (await countRunningSessions(database)) throw new Error('Wiederherstellung ist während einer laufenden oder pausierten Durchführung gesperrt.');
     const currentPreview: RestorePreview = { mode, additions: 0, duplicates: 0, conflicts: 0, removals: 0, activeSessions: 0 };
     for (const key of stores) {
