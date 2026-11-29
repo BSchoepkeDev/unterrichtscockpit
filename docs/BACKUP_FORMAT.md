@@ -1,12 +1,12 @@
 # Datensicherung und Wiederherstellung
 
-Stand: Formatversion 1 · eingeführt mit Unterrichtscockpit 0.9.0.
+Stand: Formatversion 2 seit Unterrichtscockpit 1.1.0. Sicherungen im Format 1 lassen sich weiterhin laden.
 
 ## Datei und Inhalt
 
 Der Export erzeugt lokal eine JSON-Datei mit der Endung `.ucbackup` und dem Namen `Unterrichtscockpit-Sicherung-<UTC-Zeitstempel>.ucbackup`. Es wird kein Server verwendet. Die Datei enthält ein Manifest (Formatkennung, Formatversion, Exportzeitpunkt, App-Version, Datensatzanzahlen und SHA-256-Prüfsumme) sowie die Nutzdaten. Der SHA-256-Wert wird über die JSON-serialisierten Nutzdaten gebildet. Er erkennt versehentliche Beschädigung und nachträgliche Änderung; er ist keine digitale Signatur und schützt nicht vor gezielter Manipulation.
 
-Vollständig enthalten sind die dauerhaften IndexedDB-Tabellen `plans`, `sessions`, `notes`, `attachments`, `audio` und `settings`. Dateien in `attachments` werden für JSON als Base64 kodiert und beim Restore wieder in `ArrayBuffer` gewandelt. Audioaufnahmen liegen als Anhänge vor; Audio-Metadaten verweisen auf Sitzung und Anhang. Die flüchtige Tabelle `locks` wird nicht exportiert und nach Restore geleert. Das Datenbankschema bleibt auf v1; ein Restore importiert keine Datenbankdatei.
+Vollständig enthalten sind die dauerhaften IndexedDB-Tabellen `plans`, `sessions`, `notes`, `generalNotes`, `attachments`, `audio` und `settings`. Dateien in `attachments` werden für JSON als Base64 kodiert und beim Restore wieder in `ArrayBuffer` gewandelt. Audioaufnahmen liegen als Anhänge vor; Audio-Metadaten verweisen auf Sitzung und Anhang. Die flüchtige Tabelle `locks` wird nicht exportiert und nach Restore geleert. Die Tabelle `generalNotes` enthält eigenständige Notizen mit Datum und Uhrzeit sowie optionaler Klasse und optionalem Fach. `plans` enthält bei umgeschalteten Plänen den Aktivstatus. Pläne ohne Eintrag gelten als aktiv.
 
 Eine Sicherung ist auf 100 MB begrenzt. Der Import weist größere Dateien ab, prüft Dateikennung, Formatversion, Manifest, Prüfsumme, IDs, Plan-Schema, Dateien, Audio-/Notizreferenzen und Durchführungen, bevor er IndexedDB verändert. Dieses JSON-Format enthält keine Dateipfade oder entpackbaren Archive; ZIP-Pfad-Traversal ist damit nicht anwendbar. Die Größenbegrenzung reduziert unverhältnismäßigen Speicher- und Parsing-Aufwand.
 

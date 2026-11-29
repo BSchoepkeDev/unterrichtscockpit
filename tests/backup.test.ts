@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { expect, test } from 'vitest';
 import { Database, initialize } from '../src/database';
 import { examples, exampleSessions } from '../src/fixtures';
+import { isActivePlan, setPlanActive } from '../src/features/lessonRepository';
+import { saveGeneralNote } from '../src/features/noteRepository';
 import { createBackup, parseBackup, previewRestore, restoreBackup, type BackupFile } from '../src/features/backupService';
 
 async function withDb(run: (db: Database) => Promise<void>) { const database = new Database(crypto.randomUUID()); try { await initialize(database); await run(database); } finally { database.close(); await database.delete(); } }
@@ -50,3 +52,35 @@ test('geänderte Daten seit der Vorschau verhindern veraltetes Replace', async (
 }));
 
 async function digestBackup(backup: BackupFile) { const json = JSON.stringify(backup.data); const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json)); return [...new Uint8Array(hash)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+
+test('Sicherungen erhalten inaktive Planungen und eigenständige Notizen', async () => withDb(async source => {
+  const plan = examples()[0];
+  await source.plans.add(plan);
+  await setPlanActive(plan.id, false, source);
+  const note = await saveGeneralNote({ text: 'Material vorbereiten', group: '7b', subject: 'Mathematik' }, undefined, source);
+  const { backup } = await createBackup(source);
+  const parsed = await parseBackup(fileOf(backup));
+  await withDb(async target => {
+    await restoreBackup(parsed, 'replace', 'keep-existing', target);
+    expect((await target.plans.get(plan.id))?.active).toBe(false);
+    expect(await target.generalNotes.get(note.id)).toEqual(note);
+    expect((await previewRestore(parsed, 'merge', target)).conflicts).toBe(0);
+  });
+}));
+
+test('Sicherungen im Format 1 lassen sich laden und ihre Pläne bleiben aktiv', async () => withDb(async source => {
+  const plan = examples()[0];
+  await source.plans.add(plan);
+  const { backup } = await createBackup(source);
+  const { generalNotes: _notes, ...data } = backup.data;
+  const { generalNotes: _count, ...counts } = backup.counts;
+  const legacy = { ...backup, version: 1, data, counts };
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
+  legacy.checksum = Buffer.from(hash).toString('hex');
+  const parsed = await parseBackup(new File([JSON.stringify(legacy)], 'legacy.ucbackup'));
+  await withDb(async target => {
+    await restoreBackup(parsed, 'replace', 'keep-existing', target);
+    expect((await target.plans.toArray()).filter(isActivePlan)).toHaveLength(1);
+    expect(await target.generalNotes.count()).toBe(0);
+  });
+}));
