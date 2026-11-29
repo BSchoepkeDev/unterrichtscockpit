@@ -18,7 +18,7 @@ test('inaktive Planungen bleiben in der Bibliothek und lassen sich wieder ins Co
  await expect(status).toHaveAttribute('aria-pressed','false');
 
  await page.getByRole('link',{name:'Unterrichtscockpit'}).click();
- await expect(page.getByLabel('Unterrichtsplan',{exact:true})).toBeDisabled();
+ await expect(page.getByRole('combobox',{name:'Unterrichtsplan',exact:true})).toBeDisabled();
  await expect(page.getByRole('option',{name:'Testplan: Brüche'})).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'Testplan: Brüche'})).toHaveCount(0);
  await expect(page.getByLabel('Offene Durchführung')).toHaveCount(0);
